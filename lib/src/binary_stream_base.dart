@@ -4,757 +4,596 @@ import 'package:uuid/uuid.dart';
 import 'package:vector_math/vector_math.dart';
 
 class BinaryStream {
+  static const int _initialCapacity = 1024;
+  late Uint8List _buffer;
+  late ByteData _byteData;
+  int _readIndex = 0;
+  int _writeIndex = 0;
+
   /// Creates a new BinaryStream instance.
-  BinaryStream({List<int>? bytes}) {
+  BinaryStream({List<int>? bytes, int capacity = _initialCapacity}) {
     if (bytes != null) {
-      binary.addAll(bytes);
+      _buffer = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+      _writeIndex = bytes.length;
+    } else {
+      _buffer = Uint8List(capacity);
     }
+    _byteData = ByteData.sublistView(_buffer);
   }
 
-  List<int> binary = [];
+  List<int> get binary => Uint8List.sublistView(_buffer, 0, _writeIndex);
 
-  int readIndex = 0;
-  int writeIndex = 0;
+  int get readIndex => _readIndex;
+  int get writeIndex => _writeIndex;
 
   /// Returns the encoded byte.
-  /// @returns [ByteData]
-  ByteData? _byteData;
-  ByteData get byteData => _byteData ?? buffer.asByteData();
+  ByteData get byteData => ByteData.sublistView(_buffer, 0, _writeIndex);
 
   /// Returns the encoded buffer.
-  /// @returns [ByteBuffer]
   ByteBuffer get buffer => Uint8List.fromList(binary).buffer;
 
+  void _ensureCapacity(int length) {
+    final requiredCapacity = _writeIndex + length;
+    if (requiredCapacity <= _buffer.length) {
+      return;
+    }
+
+    var newCapacity = _buffer.isEmpty ? _initialCapacity : _buffer.length * 2;
+    while (newCapacity < requiredCapacity) {
+      newCapacity *= 2;
+    }
+
+    final newBuffer = Uint8List(newCapacity);
+    newBuffer.setRange(0, _writeIndex, _buffer);
+    _buffer = newBuffer;
+    _byteData = ByteData.sublistView(_buffer);
+  }
+
   /// Reads a slice of bytes by the given length.
-  /// @param [int] len
-  /// @returns [List]
   List<int> read(int len) {
     doReadAssertions(len);
-    return binary.sublist(readIndex, readIndex += len);
+    final res = Uint8List(len);
+    res.setRange(0, len, _buffer, _readIndex);
+    _readIndex += len;
+    return res;
   }
 
   /// Appends bytes to the main bytes.
-  /// @param [List] bytes
   void write(List<int> bytes) {
-    binary.addAll(bytes);
-    addOffsetWrite(bytes.length);
+    _ensureCapacity(bytes.length);
+    if (bytes is Uint8List) {
+      _buffer.setAll(_writeIndex, bytes);
+    } else {
+      for (int i = 0; i < bytes.length; i++) {
+        _buffer[_writeIndex + i] = bytes[i];
+      }
+    }
+    _writeIndex += bytes.length;
   }
 
-  /// Reads a signed byte (-128 to 127).
-  /// @returns [int]
   int readInt8() {
     doReadAssertions(1);
-    return byteData.getInt8(readIndex++);
+    return _byteData.getInt8(_readIndex++);
   }
 
-  /// Writes a signed byte (-128 to 127).
-  /// @param [int] v
   void writeInt8(int v) {
-    var v2 = v;
-    if (v2 < 0) {
-      v2 = 0xff + v2 + 1;
-    }
-    write([v2 & 0xff]);
+    _ensureCapacity(1);
+    _byteData.setInt8(_writeIndex++, v);
   }
 
-  /// Reads an unsigned byte (0 to 255).
-  /// @returns [int]
   int readUint8() {
     doReadAssertions(1);
-    return byteData.getUint8(readIndex++);
+    return _buffer[_readIndex++];
   }
 
-  /// Writes an unsigned byte (0 to 255).
-  /// @param [int] v
   void writeUint8(int v) {
-    write([v & 0xff]);
+    _ensureCapacity(1);
+    _buffer[_writeIndex++] = v & 0xff;
   }
 
-  /// Reads a boolean (true or false).
-  /// @returns [bool]
   bool readBoolean() {
-    doReadAssertions(1);
     return readUint8() == 1;
   }
 
-  /// Writes a boolean (true or false).
-  /// @param [bool] v
   void writeBoolean(bool v) {
     writeUint8(v ? 1 : 0);
   }
 
-  /// Reads a 16 bit (2 bytes) signed big-endian number.
-  /// @returns [int]
   int readInt16() {
     doReadAssertions(2);
-    return byteData.getInt16(addOffsetRead(2));
+    final val = _byteData.getInt16(_readIndex);
+    _readIndex += 2;
+    return val;
   }
 
-  /// Writes a 16 bit (2 bytes) signed big-endian number.
-  /// @param [int] v
   void writeInt16(int v) {
     doWriteAssertions(v, -32768, 32767);
-    writeInt8(v >> 8);
-    writeInt8(v);
+    _ensureCapacity(2);
+    _byteData.setInt16(_writeIndex, v);
+    _writeIndex += 2;
   }
 
-  /// Reads a 16 bit (2 bytes) signed little-endian number.
-  /// @returns [int]
   int readInt16LE() {
     doReadAssertions(2);
-    return byteData.getInt16(addOffsetRead(2), Endian.little);
+    final val = _byteData.getInt16(_readIndex, Endian.little);
+    _readIndex += 2;
+    return val;
   }
 
-  /// Writes a 16 bit (2 bytes) signed little-endian number.
-  /// @param [int] v
   void writeInt16LE(int v) {
     doWriteAssertions(v, -32768, 32767);
-    writeInt8(v);
-    writeInt8(v >> 8);
+    _ensureCapacity(2);
+    _byteData.setInt16(_writeIndex, v, Endian.little);
+    _writeIndex += 2;
   }
 
-  /// Reads a 16 bit (2 bytes) unsigned big-endian number.
-  /// @returns [int]
   int readUint16() {
     doReadAssertions(2);
-    return byteData.getUint16(addOffsetRead(2));
+    final val = _byteData.getUint16(_readIndex);
+    _readIndex += 2;
+    return val;
   }
 
-  /// Writes a 16 bit (2 bytes) unsigned big-endian number.
-  /// @param [int] v
   void writeUint16(int v) {
     doWriteAssertions(v, 0, 65535);
-    writeUint8(v >>> 8);
-    writeUint8(v);
+    _ensureCapacity(2);
+    _byteData.setUint16(_writeIndex, v);
+    _writeIndex += 2;
   }
 
-  /// Reads a 16 bit (2 bytes) unsigned little-endian number.
-  /// @returns [int]
   int readUint16LE() {
     doReadAssertions(2);
-    return byteData.getUint16(addOffsetRead(2), Endian.little);
+    final val = _byteData.getUint16(_readIndex, Endian.little);
+    _readIndex += 2;
+    return val;
   }
 
-  /// Writes a 16 bit (2 bytes) unsigned little-endian number.
-  /// @param [int] v
   void writeUint16LE(int v) {
     doWriteAssertions(v, 0, 65535);
-    writeUint8(v);
-    writeUint8(v >>> 8);
+    _ensureCapacity(2);
+    _byteData.setUint16(_writeIndex, v, Endian.little);
+    _writeIndex += 2;
   }
 
-  /// Reads a 24 bit (3 bytes) signed big-endian number.
-  /// @returns [int]
   int readInt24() {
     doReadAssertions(3);
-    final bytes = Uint8List.fromList([readInt8(), readInt8(), readInt8()]);
-    return bytes[0] << 16 | bytes[1] << 8 | bytes[2];
+    final b1 = _buffer[_readIndex++];
+    final b2 = _buffer[_readIndex++];
+    final b3 = _buffer[_readIndex++];
+    return (b1 << 16) | (b2 << 8) | b3;
   }
 
-  /// Writes a 24 bit (3 bytes) signed big-endian number.
-  /// @param [int] v
   void writeInt24(int v) {
     doWriteAssertions(v, -8388608, 8388607);
-    writeInt8((v & 0xff0000) >> 16); // msb
-    writeInt8((v & 0x00ff00) >> 8); // mib
-    writeInt8(v & 0x0000ff); // lsb
+    _ensureCapacity(3);
+    _buffer[_writeIndex++] = (v >> 16) & 0xff;
+    _buffer[_writeIndex++] = (v >> 8) & 0xff;
+    _buffer[_writeIndex++] = v & 0xff;
   }
 
-  /// Reads a 24 bit (3 bytes) signed little-endian number.
-  /// @returns [int]
   int readInt24LE() {
     doReadAssertions(3);
-    final bytes = Uint8List.fromList([readInt8(), readInt8(), readInt8()]);
-    return bytes[2] << 16 | bytes[1] << 8 | bytes[0];
+    final b1 = _buffer[_readIndex++];
+    final b2 = _buffer[_readIndex++];
+    final b3 = _buffer[_readIndex++];
+    return (b3 << 16) | (b2 << 8) | b1;
   }
 
-  /// Writes a 24 bit (3 bytes) signed little-endian number.
-  /// @param [int] v
   void writeInt24LE(int v) {
     doWriteAssertions(v, -8388608, 8388607);
-    writeInt8(v & 0x0000ff);
-    writeInt8((v & 0x00ff00) >> 8);
-    writeInt8((v & 0xff0000) >> 16);
+    _ensureCapacity(3);
+    _buffer[_writeIndex++] = v & 0xff;
+    _buffer[_writeIndex++] = (v >> 8) & 0xff;
+    _buffer[_writeIndex++] = (v >> 16) & 0xff;
   }
 
-  /// Reads a 24 bit (3 bytes) unsigned big-endian number.
-  /// @returns [int]
   int readUint24() {
-    doReadAssertions(3);
-    final bytes = Uint8List.fromList([readUint8(), readUint8(), readUint8()]);
-    return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16);
+    return readInt24();
   }
 
-  /// Writes a 24 bit (3 bytes) unsigned big-endian number.
-  /// @param [int] v
   void writeUint24(int v) {
     doWriteAssertions(v, 0, 16777215);
-    writeUint8((v & 0xff0000) >>> 16); // msb
-    writeUint8((v & 0x00ff00) >>> 8); // mib
-    writeUint8(v & 0x0000ff); // lsb
+    writeInt24(v);
   }
 
-  /// Reads a 24 bit (3 bytes) unsigned little-endian number.
-  /// @returns [int]
   int readUint24LE() {
-    doReadAssertions(3);
-    final bytes = Uint8List.fromList([readUint8(), readUint8(), readUint8()]);
-    return bytes[2] | (bytes[1] << 8) | (bytes[0] << 16);
+    return readInt24LE();
   }
 
-  /// Writes a 24 bit (3 bytes) unsigned little-endian number.
-  /// @param [int] v
   void writeUint24LE(int v) {
     doWriteAssertions(v, 0, 16777215);
-    writeUint8(v & 0x0000ff);
-    writeUint8((v & 0x00ff00) >>> 8);
-    writeUint8((v & 0xff0000) >>> 16);
+    writeInt24LE(v);
   }
 
-  /// Reads a 32 bit (4 bytes) big-endian signed number.
-  /// @returns [int]
   int readInt32() {
     doReadAssertions(4);
-    return byteData.getInt32(addOffsetRead(4));
+    final val = _byteData.getInt32(_readIndex);
+    _readIndex += 4;
+    return val;
   }
 
-  /// Writes a 32 bit (4 bytes) big-endian signed number.
-  /// @param [int] v
   void writeInt32(int v) {
-    var v2 = v;
-    if (v2 < 0) {
-      v2 = v2 & (0xffffffff + v2 + 1);
-    }
-    doWriteAssertions(v2, -2147483648, 2147483647);
-    writeInt8(v2 >> 24);
-    writeInt8(v2 >> 16);
-    writeInt8(v2 >> 8);
-    writeInt8(v2);
+    _ensureCapacity(4);
+    _byteData.setInt32(_writeIndex, v);
+    _writeIndex += 4;
   }
 
-  /// Reads a 32 bit (4 bytes) little-endian signed number.
-  /// @returns [int]
   int readInt32LE() {
     doReadAssertions(4);
-    return byteData.getInt32(addOffsetRead(4), Endian.little);
+    final val = _byteData.getInt32(_readIndex, Endian.little);
+    _readIndex += 4;
+    return val;
   }
 
-  /// Writes a 32 bit (4 bytes) little-endian signed number.
-  /// @param [int] v
   void writeInt32LE(int v) {
-    var v2 = v;
-    if (v2 < 0) {
-      v2 = v2 & (0xffffffff + v2 + 1);
-    }
-    doWriteAssertions(v2, -2147483648, 2147483647);
-    writeInt8(v2);
-    writeInt8(v2 >> 8);
-    writeInt8(v2 >> 16);
-    writeInt8(v2 >> 24);
+    _ensureCapacity(4);
+    _byteData.setInt32(_writeIndex, v, Endian.little);
+    _writeIndex += 4;
   }
 
-  /// Reads a 32 bit (4 bytes) big-endian unsigned number.
-  /// @returns [int]
   int readUint32() {
     doReadAssertions(4);
-    return byteData.getUint32(addOffsetRead(4));
+    final val = _byteData.getUint32(_readIndex);
+    _readIndex += 4;
+    return val;
   }
 
-  /// Writes a 32 bit (4 bytes) big-endian unsigned number.
-  /// @param [int] v
   void writeUint32(int v) {
     doWriteAssertions(v, 0, 4294967295);
-    writeUint8(v >>> 24);
-    writeUint8(v >>> 16);
-    writeUint8(v >>> 8);
-    writeUint8(v);
+    _ensureCapacity(4);
+    _byteData.setUint32(_writeIndex, v);
+    _writeIndex += 4;
   }
 
-  /// Reads a 32 bit (4 bytes) little-endian unsigned number.
-  /// @returns [int]
   int readUint32LE() {
     doReadAssertions(4);
-    return byteData.getUint32(addOffsetRead(4), Endian.little);
+    final val = _byteData.getUint32(_readIndex, Endian.little);
+    _readIndex += 4;
+    return val;
   }
 
-  /// Writes a 32 bit (4 bytes) little-endian unsigned number.
-  /// @param [int] v
   void writeUint32LE(int v) {
     doWriteAssertions(v, 0, 4294967295);
-    writeUint8(v);
-    writeUint8(v >>> 8);
-    writeUint8(v >>> 16);
-    writeUint8(v >>> 24);
+    _ensureCapacity(4);
+    _byteData.setUint32(_writeIndex, v, Endian.little);
+    _writeIndex += 4;
   }
 
-  /// Returns a 32 bit (4 bytes) big-endian flating point number.
-  /// @returns [int]
   double readFloat32() {
     doReadAssertions(4);
-    return byteData.getFloat32(addOffsetRead(4));
+    final val = _byteData.getFloat32(_readIndex);
+    _readIndex += 4;
+    return val;
   }
 
-  /// Writes a 32 bit (4 bytes) big-endian floating point number.
-  /// @param [int] v
   void writeFloat32(double v) {
     doWriteAssertions(v, -3.4028234663852886e38, 3.4028234663852886e38);
-    final b = ByteData(4);
-    b.setFloat32(0, v);
-    binary.addAll(b.buffer.asUint8List());
-    addOffsetWrite(4);
+    _ensureCapacity(4);
+    _byteData.setFloat32(_writeIndex, v);
+    _writeIndex += 4;
   }
 
-  /// Returns a 32 bit (4 bytes) little-endian flating point number.
-  /// @returns [int]
   double readFloat32LE() {
     doReadAssertions(4);
-    return byteData.getFloat32(addOffsetRead(4), Endian.little);
+    final val = _byteData.getFloat32(_readIndex, Endian.little);
+    _readIndex += 4;
+    return val;
   }
 
-  /// Writes a 32 bit (4 bytes) little-endian floating point number.
-  /// @param [int] v
   void writeFloat32LE(double v) {
     doWriteAssertions(v, -3.4028234663852886e38, 3.4028234663852886e38);
-    final b = ByteData(4);
-    b.setFloat32(0, v, Endian.little);
-    binary.addAll(b.buffer.asUint8List());
-    addOffsetWrite(4);
+    _ensureCapacity(4);
+    _byteData.setFloat32(_writeIndex, v, Endian.little);
+    _writeIndex += 4;
   }
 
-  /// Returns a 64 bit (8 bytes) big-endian flating point number.
-  /// @returns [int]
   double readFloat64() {
     doReadAssertions(8);
-    return byteData.getFloat64(addOffsetRead(8));
+    final val = _byteData.getFloat64(_readIndex);
+    _readIndex += 8;
+    return val;
   }
 
-  /// Writes a 64 bit (8 bytes) big-endian floating point number.
-  /// @param [int] v
   void writeFloat64(double v) {
     doWriteAssertions(v, -1.7976931348623157e308, 1.7976931348623157e308);
-    final b = ByteData(8);
-    b.setFloat32(0, v);
-    binary.addAll(b.buffer.asUint8List());
-    addOffsetWrite(8);
+    _ensureCapacity(8);
+    _byteData.setFloat64(_writeIndex, v);
+    _writeIndex += 8;
   }
 
-  /// Returns a 64 bit (8 bytes) little-endian flating point number.
-  /// @returns [int]
   double readFloat64LE() {
     doReadAssertions(8);
-    return byteData.getFloat64(addOffsetRead(8), Endian.little);
+    final val = _byteData.getFloat64(_readIndex, Endian.little);
+    _readIndex += 8;
+    return val;
   }
 
-  /// Writes a 64 bit (8 bytes) little-endian floating point number.
-  /// @param [int] v
   void writeFloat64LE(double v) {
     doWriteAssertions(v, -1.7976931348623157e308, 1.7976931348623157e308);
-    final b = ByteData(8);
-    b.setFloat32(0, v, Endian.little);
-    binary.addAll(b.buffer.asUint8List());
-    addOffsetWrite(8);
+    _ensureCapacity(8);
+    _byteData.setFloat64(_writeIndex, v, Endian.little);
+    _writeIndex += 8;
   }
 
-  /// Returns a 64 bit (8 bytes) signed big-endian number.
-  /// @returns [int]
   int readInt64() {
     doReadAssertions(8);
-    return byteData.getInt64(addOffsetRead(8));
+    final val = _byteData.getInt64(_readIndex);
+    _readIndex += 8;
+    return val;
   }
 
-  /// Writes a 64 bit (8 bytes) signed big-endian number.
-  /// @param [int] v
   void writeInt64(int v) {
-    final b = ByteData(8);
-    b.setInt64(0, v);
-    binary.addAll(b.buffer.asUint8List());
-    addOffsetWrite(8);
+    _ensureCapacity(8);
+    _byteData.setInt64(_writeIndex, v);
+    _writeIndex += 8;
   }
 
-  /// Returns a 64 bit (8 bytes) signed little-endian number.
-  /// @returns [int]
   int readInt64LE() {
     doReadAssertions(8);
-    return byteData.getInt64(addOffsetRead(8), Endian.little);
+    final val = _byteData.getInt64(_readIndex, Endian.little);
+    _readIndex += 8;
+    return val;
   }
 
-  /// Writes a 64 bit (8 bytes) signed little-endian number.
-  /// @param [int] v
   void writeInt64LE(int v) {
-    final b = ByteData(8);
-    b.setInt64(0, v, Endian.little);
-    binary.addAll(b.buffer.asUint8List());
-    addOffsetWrite(8);
+    _ensureCapacity(8);
+    _byteData.setInt64(_writeIndex, v, Endian.little);
+    _writeIndex += 8;
   }
 
-  /// Returns a 64 bit (8 bytes) unsigned big-endian number.
-  /// @returns [int]
   int readUint64() {
     doReadAssertions(8);
-    return byteData.getUint64(addOffsetRead(8));
+    final val = _byteData.getUint64(_readIndex);
+    _readIndex += 8;
+    return val;
   }
 
-  /// Writes a 64 bit (8 bytes) unsigned big-endian number.
-  /// @param [int] v
   void writeUint64(int v) {
-    final b = ByteData(8);
-    b.setUint64(0, v);
-    binary.addAll(b.buffer.asUint8List());
-    addOffsetWrite(8);
+    _ensureCapacity(8);
+    _byteData.setUint64(_writeIndex, v);
+    _writeIndex += 8;
   }
 
-  /// Returns a 64 bit (8 bytes) unsigned little-endian number.
-  /// @returns [int]
   int readUint64LE() {
     doReadAssertions(8);
-    return byteData.getUint64(addOffsetRead(8), Endian.little);
+    final val = _byteData.getUint64(_readIndex, Endian.little);
+    _readIndex += 8;
+    return val;
   }
 
-  /// Writes a 64 bit (8 bytes) unsigned little-endian number.
-  /// @param [int] v
   void writeUint64LE(int v) {
-    final b = ByteData(8);
-    b.setUint64(0, v, Endian.little);
-    binary.addAll(b.buffer.asUint8List());
-    addOffsetWrite(8);
+    _ensureCapacity(8);
+    _byteData.setUint64(_writeIndex, v, Endian.little);
+    _writeIndex += 8;
   }
 
-  /// Reads a 32 bit (4 bytes) zigzag-encoded number.
-  /// @returns [int]
   int readVarInt32() {
     final raw = readVarUint32();
     final temp = (((raw << 63) >> 63) ^ raw) >> 1;
     return temp ^ (raw & (1 << 63));
   }
 
-  /// Writes a 32 bit (4 bytes) zigzag-encoded number.
-  /// @param [int] v
   void writeVarInt32(int v) {
-    var v2 = v;
-    v2 = (v2 << 32) >> 32;
-    return writeVarUint32((v2 << 1) ^ (v2 >> 31));
+    int v2 = (v << 32) >> 32;
+    writeVarUint32((v2 << 1) ^ (v2 >> 31));
   }
 
-  /// Reads a 32 bit unsigned number.
-  /// @returns [int]
   int readVarUint32() {
-    var value = 0;
-    for (var i = 0; i <= 28; i += 7) {
-      if (feof()) {
-        throw Exception('No bytes left in buffer int');
-      }
-      final b = readUint8();
+    int value = 0;
+    for (int i = 0; i <= 28; i += 7) {
+      if (feof()) throw Exception('No bytes left in buffer int');
+      int b = readUint8();
       value |= (b & 0x7f) << i;
-      if ((b & 0x80) == 0) {
-        return value;
-      }
+      if ((b & 0x80) == 0) return value;
     }
     throw Exception('VarInt did not terminate after 5 bytes!');
   }
 
-  /// Writes a 32 bit unsigned number with variable-length.
-  /// @param [int] v
   void writeVarUint32(int v) {
-    var v2 = v;
-    while ((v2 & 0xffffff80) != 0) {
+    int v2 = v;
+    while ((v2 >>> 7) != 0) {
       writeUint8((v2 & 0x7f) | 0x80);
       v2 >>>= 7;
     }
     writeUint8(v2 & 0x7f);
   }
 
-  /// Reads a 64 bit zigzag-encoded variable-length number.
-  /// @returns [int]
   int readVarInt64ZE() {
     final raw = readVarUint64();
     return raw >> 1;
   }
 
-  /// Writes a 64 bit unsigned zigzag-encoded number.
-  /// @param [int] v
   void writeVarInt64ZE(int v) {
-    return writeVarUint64((v << 1) ^ (v >> 63));
+    writeVarUint64((v << 1) ^ (v >> 63));
   }
 
-  /// Reads a 64 bit unsigned variable-length number.
-  /// @returns [int]
   int readVarUint64() {
-    var value = 0;
-    for (var i = 0; i <= 63; i += 7) {
-      if (feof()) {
-        throw Exception('No bytes left in buffer long');
-      }
-      final b = readUint8();
+    int value = 0;
+    for (int i = 0; i <= 63; i += 7) {
+      if (feof()) throw Exception('No bytes left in buffer long');
+      int b = readUint8();
       value |= (b & 0x7f) << i;
-      if ((b & 0x80) == 0) {
-        return value;
-      }
+      if ((b & 0x80) == 0) return value;
     }
     throw Exception('VarLong did not terminate after 10 bytes!');
   }
 
-  /// Writes a 64 bit unsigned variable-length number.
-  /// @param [int] v
   void writeVarUint64(int v) {
-    var v2 = v;
-    for (var i = 0; i < 10; ++i) {
-      if (v2 >> 7 != 0) {
-        writeUint8(v2 | 0x80);
+    int v2 = v;
+    for (int i = 0; i < 10; ++i) {
+      if ((v2 >>> 7) != 0) {
+        writeUint8((v2 & 0x7f) | 0x80);
       } else {
         writeUint8(v2 & 0x7f);
         break;
       }
-      v2 >>= 7;
+      v2 >>>= 7;
     }
   }
 
-  /// Reads a utf-8 string.
-  /// @returns [String]
   String readString({int Function()? funcLength}) {
     final length = (funcLength != null) ? funcLength() : readVarUint32();
-    return _utf8Codec.decode(read(length));
+    doReadAssertions(length);
+    final view = Uint8List.sublistView(
+      _buffer,
+      _readIndex,
+      _readIndex + length,
+    );
+    _readIndex += length;
+    return _utf8Codec.decode(view);
   }
 
-  /// Writes a utf-8 string.
-  /// @param [String] v
   void writeString(String v, {void Function(int)? funcLength}) {
-    final bytes = Uint8List.fromList(_utf8Codec.encode(v));
+    final bytes = _utf8Codec.encode(v);
     if (funcLength != null) {
-      funcLength(bytes.lengthInBytes);
+      funcLength(bytes.length);
     } else {
-      writeVarUint32(bytes.lengthInBytes);
+      writeVarUint32(bytes.length);
     }
-    write(bytes);
+    _ensureCapacity(bytes.length);
+    _buffer.setAll(_writeIndex, bytes);
+    _writeIndex += bytes.length;
   }
 
-  /// Reads a ascii string.
-  /// @returns [String]
   String readLELengthASCIIString({int Function()? funcLength}) {
     final length = (funcLength != null) ? funcLength() : readUint32LE();
-    return _ascii8Codec.decode(read(length));
+    doReadAssertions(length);
+    final view = Uint8List.sublistView(
+      _buffer,
+      _readIndex,
+      _readIndex + length,
+    );
+    _readIndex += length;
+    return _ascii8Codec.decode(view);
   }
 
-  /// Writes a ascii string.
-  /// @param [String] v
   void writeLELengthASCIIString(String v, {void Function(int)? funcLength}) {
-    final bytes = Uint8List.fromList(_ascii8Codec.encode(v));
+    final bytes = _ascii8Codec.encode(v);
     if (funcLength != null) {
-      funcLength(bytes.lengthInBytes);
+      funcLength(bytes.length);
     } else {
-      writeUint32LE(bytes.lengthInBytes);
+      writeUint32LE(bytes.length);
     }
-    write(bytes);
+    _ensureCapacity(bytes.length);
+    _buffer.setAll(_writeIndex, bytes);
+    _writeIndex += bytes.length;
   }
 
-  /// Reads [Vector3].
-  /// @returns [Vector3]
-  Vector3 readVector3() {
-    return Vector3(readFloat32(), readFloat32(), readFloat32());
-  }
+  Vector3 readVector3() => Vector3(readFloat32(), readFloat32(), readFloat32());
 
-  /// Writes [Vector3].
-  /// @param [Vector3] v
   void writeVector3(Vector3 v) {
     writeFloat32(v.x);
     writeFloat32(v.y);
     writeFloat32(v.z);
   }
 
-  /// Reads [Vector3 Int].
-  /// @returns [(int, int, int)]
-  (int, int, int) readVector3Int() {
-    return (readInt32(), readInt32(), readInt32());
-  }
+  (int, int, int) readVector3Int() => (readInt32(), readInt32(), readInt32());
 
-  /// Writes [Vector3 Int].
-  /// @param [int x, int y, int z]
   void writeVector3Int(int x, int y, int z) {
     writeInt32(x);
     writeInt32(y);
     writeInt32(z);
   }
 
-  /// Reads [Vector3] little-endian.
-  /// @returns [Vector3]
-  Vector3 readVector3LE() {
-    return Vector3(readFloat32LE(), readFloat32LE(), readFloat32LE());
-  }
+  Vector3 readVector3LE() =>
+      Vector3(readFloat32LE(), readFloat32LE(), readFloat32LE());
 
-  /// Writes [Vector3] little-endian.
-  /// @param [Vector3] v
   void writeVector3LE(Vector3 v) {
     writeFloat32LE(v.x);
     writeFloat32LE(v.y);
     writeFloat32LE(v.z);
   }
 
-  /// Reads [Vector3 Int] little-endian.
-  /// @returns [(int, int, int)]
-  (int, int, int) readVector3IntLE() {
-    return (readInt32LE(), readInt32LE(), readInt32LE());
-  }
+  (int, int, int) readVector3IntLE() =>
+      (readInt32LE(), readInt32LE(), readInt32LE());
 
-  /// Writes [Vector3 Int] little-endian.
-  /// @param [int x, int y, int z]
   void writeVector3IntLE(int x, int y, int z) {
     writeInt32LE(x);
     writeInt32LE(y);
     writeInt32LE(z);
   }
 
-  /// Reads [Vector3].
-  /// @returns [Vector3]
-  (int, int, int) readVector3VarInt32() {
-    return (readVarInt32(), readVarInt32(), readVarInt32());
-  }
+  (int, int, int) readVector3VarInt32() =>
+      (readVarInt32(), readVarInt32(), readVarInt32());
 
-  /// Writes [Vector3].
-  /// @param [Vector3] v
   void writeVector3VarInt32(int x, int y, int z) {
     writeVarInt32(x);
     writeVarInt32(y);
     writeVarInt32(z);
   }
 
-  /// Reads [Vector2].
-  /// @returns [Vector2]
-  Vector2 readVector2() {
-    return Vector2(readFloat32(), readFloat32());
-  }
+  Vector2 readVector2() => Vector2(readFloat32(), readFloat32());
 
-  /// Writes [Vector2].
-  /// @param [Vector2] v
   void writeVector2(Vector2 v) {
     writeFloat32(v.x);
     writeFloat32(v.y);
   }
 
-  /// Reads [Vector2 Int].
-  /// @returns [(int, int, int)]
-  (int, int) readVector2Int() {
-    return (readInt32(), readInt32());
-  }
+  (int, int) readVector2Int() => (readInt32(), readInt32());
 
-  /// Writes [Vector2 Int].
-  /// @param [int x, int y]
   void writeVector2Int(int x, int y) {
     writeInt32(x);
     writeInt32(y);
   }
 
-  /// Reads [Vector2] little-endian.
-  /// @returns [Vector2]
-  Vector2 readVector2LE() {
-    return Vector2(readFloat32LE(), readFloat32LE());
-  }
+  Vector2 readVector2LE() => Vector2(readFloat32LE(), readFloat32LE());
 
-  /// Writes [Vector2] little-endian.
-  /// @param [Vector2] v
   void writeVector2LE(Vector2 v) {
     writeFloat32LE(v.x);
     writeFloat32LE(v.y);
   }
 
-  /// Reads [Vector2 Int] little-endian.
-  /// @returns [(int, int, int)]
-  (int, int) readVector2IntLE() {
-    return (readInt32LE(), readInt32LE());
-  }
+  (int, int) readVector2IntLE() => (readInt32LE(), readInt32LE());
 
-  /// Writes [Vector2 Int] little-endian.
-  /// @param [int x, int y]
   void writeVector2IntLE(int x, int y) {
     writeInt32LE(x);
     writeInt32LE(y);
   }
 
-  /// Reads [Vector2 VarInt32].
-  /// @returns [(int, int)]
-  (int, int) readVector2VarInt32() {
-    return (readVarInt32(), readVarInt32());
-  }
+  (int, int) readVector2VarInt32() => (readVarInt32(), readVarInt32());
 
-  /// Writes [Vector2 VarInt32].
-  /// @param [int x, int y]
   void writeVector2VarInt32(int x, int y) {
     writeVarInt32(x);
     writeVarInt32(y);
   }
 
-  /// Reads [Uuid].
-  /// @returns [Uuid]
   String readUuid() {
-    var b = read(16);
-    final b1 = b.sublist(0, 8);
-    final b2 = b.sublist(8);
-    b = Uint8List.fromList([...b2, ...b1]);
-    final buf = Uint8List(16);
-    for (var i = 0; i < b.length / 2; i++) {
-      final j = b.length - 1 - i;
-      final t = b[i];
-      buf[i] = b[j];
-      buf[j] = t;
-    }
+    doReadAssertions(16);
+    final buf = Uint8List.sublistView(_buffer, _readIndex, _readIndex + 16);
+    _readIndex += 16;
     return Uuid.unparse(buf);
   }
 
-  /// Writes [Uuid].
-  /// @param [String] v
   void writeUuid(String v) {
     final b = Uuid.parseAsByteList(v);
-    final bytes = Uint8List(16);
-    for (var i = 0; i < b.length / 2; i++) {
-      final j = b.length - 1 - i;
-      final t = b[i];
-      bytes[i] = b[j];
-      bytes[j] = t;
-    }
-    write(bytes);
+    _ensureCapacity(16);
+    _buffer.setAll(_writeIndex, b);
+    _writeIndex += 16;
   }
 
-  /// Increases the read offset by the given length.
-  /// @param [int] len
-  int addOffsetRead(int len) {
-    return (readIndex += len) - len;
-  }
+  int addOffsetRead(int len) => (_readIndex += len) - len;
+  int addOffsetWrite(int len) => (_writeIndex += len) - len;
 
-  /// Increases the write offset by the given length.
-  /// @param [int] len
-  int addOffsetWrite(int len) {
-    return (writeIndex += len) - len;
-  }
-
-  /// Returns whatever or not the read offset is at end of line.
-  /// @returns [int]
   bool feof() {
-    return binary.length <= readIndex;
+    return _writeIndex <= _readIndex;
   }
 
-  /// Reads the remaining bytes and returns the buffer slice.
-  /// @returns [List]
   List<int> readRemaining() {
-    final list = binary.sublist(readIndex);
-    readIndex = binary.length;
+    final list = read(_writeIndex - _readIndex);
     return list;
   }
 
-  /// Skips len bytes on the buffer.
-  /// @param [int] len
   void skip(int len) {
-    // assert(len is int, 'Cannot skip a float amount of bytes');
-    readIndex += len;
+    _readIndex += len;
   }
 
-  /// Do read assertions, check if the read buffer is null.
-  /// @param [int] v
   void doReadAssertions(int v) {
-    assert(binary.length >= v, 'Cannot read without buffer data!');
+    assert(
+      (_writeIndex - _readIndex) >= v,
+      'Cannot read without buffer data! Need $v but have ${_writeIndex - _readIndex}',
+    );
   }
 
-  /// Do read assertions, check if the read buffer is null.
-  /// @param [num] v
-  /// @param [num] min
-  /// @param [num] max
   void doWriteAssertions(num v, num min, num max) {
     assert(
       (v >= min) && (v <= max),
@@ -763,20 +602,29 @@ class BinaryStream {
   }
 
   void resetOffset() {
-    readIndex = 0;
-    writeIndex = 0;
-    _byteData = null;
+    _readIndex = 0;
+    _writeIndex = 0;
   }
 
   void clear() {
-    binary.clear();
     resetOffset();
   }
 
+  void reset([List<int>? bytes]) {
+    if (bytes != null) {
+      _buffer = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+      _writeIndex = bytes.length;
+      _byteData = ByteData.sublistView(_buffer);
+    } else {
+      clear();
+    }
+    _readIndex = 0;
+  }
+
   BinaryStream clone() {
-    return BinaryStream(bytes: binary);
+    return BinaryStream(bytes: Uint8List.sublistView(_buffer, 0, _writeIndex));
   }
 }
 
-final _utf8Codec = const Utf8Codec();
-final _ascii8Codec = const AsciiCodec();
+const _utf8Codec = Utf8Codec();
+const _ascii8Codec = AsciiCodec();

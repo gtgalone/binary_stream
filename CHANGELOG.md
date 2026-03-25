@@ -1,3 +1,7 @@
+## 1.0.17
+
+- Improve performance.
+
 ## 1.0.16
 
 - Add more options.
