@@ -249,7 +249,10 @@ class BinaryStream {
     return val;
   }
 
+  /// Writes the low 32 bits of [v], which must be in the range
+  /// -2147483648..4294967295.
   void writeInt32(int v) {
+    _checkWriteRange(v, -2147483648, 4294967295);
     _ensureCapacity(4);
     _byteData.setInt32(_writeIndex, v);
     _writeIndex += 4;
@@ -262,7 +265,10 @@ class BinaryStream {
     return val;
   }
 
+  /// Writes the low 32 bits of [v], which must be in the range
+  /// -2147483648..4294967295.
   void writeInt32LE(int v) {
+    _checkWriteRange(v, -2147483648, 4294967295);
     _ensureCapacity(4);
     _byteData.setInt32(_writeIndex, v, Endian.little);
     _writeIndex += 4;
@@ -409,7 +415,10 @@ class BinaryStream {
     return ((raw >>> 1) ^ -(raw & 1)).toSigned(32);
   }
 
+  /// Writes the low 32 bits of [v], which must be in the range
+  /// -2147483648..4294967295.
   void writeVarInt32(int v) {
+    _checkWriteRange(v, -2147483648, 4294967295);
     final v2 = v.toSigned(32);
     writeVarUint32(((v2 << 1) ^ (v2 >> 31)).toUnsigned(32));
   }
@@ -425,6 +434,7 @@ class BinaryStream {
   }
 
   void writeVarUint32(int v) {
+    _checkWriteRange(v, 0, 4294967295);
     int v2 = v;
     while ((v2 >>> 7) != 0) {
       writeUint8((v2 & 0x7f) | 0x80);
@@ -643,7 +653,11 @@ class BinaryStream {
     return list;
   }
 
+  /// Skips [len] bytes, which must be available to read.
+  ///
+  /// Use [addOffsetRead] to move back.
   void skip(int len) {
+    doReadAssertions(len);
     _readIndex += len;
   }
 

@@ -188,6 +188,7 @@ void main() {
       'VarUint64': (s) => s.readVarUint64(),
       'Uuid': (s) => s.readUuid(),
       'bytes': (s) => s.read(1),
+      'skip': (s) => s.skip(1),
     };
     for (final MapEntry(key: name, value: read) in reads.entries) {
       test('$name throws a FormatException', () {
@@ -213,6 +214,19 @@ void main() {
       expect(() => stream.read(-1), throwsFormatException);
     });
 
+    test('skip stays inside the written bytes', () {
+      final stream = BinaryStream()..write([1, 2, 3]);
+      stream.skip(2);
+      expect(stream.readUint8(), 3);
+      stream.skip(0);
+      expect(() => stream.skip(1), throwsFormatException);
+      expect(() => stream.skip(-1), throwsFormatException);
+      expect(stream.readIndex, 3);
+
+      stream.addOffsetRead(-3);
+      expect(stream.readUint8(), 1);
+    });
+
     test('unterminated varint throws a FormatException', () {
       final bytes = List.filled(11, 0x80);
       expect(BinaryStream(bytes: bytes).readVarUint32, throwsFormatException);
@@ -230,6 +244,11 @@ void main() {
       'Int24': (s) => s.writeInt24(8388608),
       'Uint24LE': (s) => s.writeUint24LE(16777216),
       'Uint32': (s) => s.writeUint32(4294967296),
+      'Int32': (s) => s.writeInt32(4294967296),
+      'Int32LE': (s) => s.writeInt32LE(-2147483649),
+      'VarInt32': (s) => s.writeVarInt32(4294967296),
+      'negative VarUint32': (s) => s.writeVarUint32(-1),
+      'VarUint32': (s) => s.writeVarUint32(4294967296),
     };
     for (final MapEntry(key: name, value: write) in writes.entries) {
       test('$name throws a RangeError', () {
@@ -244,6 +263,16 @@ void main() {
         ..writeUint8(-1)
         ..writeInt8(200);
       expect(stream.binary, [255, 200]);
+    });
+
+    test('32 bit writes accept signed and unsigned values', () {
+      final stream = BinaryStream()
+        ..writeInt32(0xffffffff)
+        ..writeInt32LE(0x80000000)
+        ..writeVarInt32(0xffffffff);
+      expect(stream.readUint32(), 0xffffffff);
+      expect(stream.readUint32LE(), 0x80000000);
+      expect(stream.readVarInt32(), -1);
     });
 
     test('string length that does not fit its prefix throws', () {

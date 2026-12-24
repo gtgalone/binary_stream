@@ -4,7 +4,8 @@
 - Fix `writeUint24` and `writeUint24LE` for values above 8388607 when assertions are enabled.
 - Fix `readVarInt32` and `writeVarInt32` on the web.
 - Reading past the end now always throws a `FormatException`, also in release builds.
-- Writing an integer that does not fit now throws a `RangeError` instead of truncating it (8, 16, 24 bit and `Uint32` methods).
+- Writing an integer that does not fit now throws a `RangeError` instead of truncating it (8 to 32 bit methods, including `VarInt32` and `VarUint32`).
+- `skip` now throws a `FormatException` for a negative length or when skipping past the end. Use `addOffsetRead` to move back.
 - `addOffsetWrite` grows the buffer when needed and fills skipped bytes with zeros.
 - Reusing a stream no longer changes bytes returned by `binary` and `byteData`, or bytes passed to the stream.
 - `clone` returns an independent copy.
