@@ -1,3 +1,14 @@
+## Unreleased
+
+- Fix reading negative values with `readInt24`, `readInt24LE` and `readVarInt64ZE`.
+- Fix `writeUint24` and `writeUint24LE` for values above 8388607 when assertions are enabled.
+- Fix `readVarInt32` and `writeVarInt32` on the web.
+- Reading past the end now always throws a `FormatException`, also in release builds.
+- Writing an integer that does not fit now throws a `RangeError` instead of truncating it (8, 16, 24 bit and `Uint32` methods).
+- `addOffsetWrite` grows the buffer when needed and fills skipped bytes with zeros.
+- Reusing a stream no longer changes bytes returned by `binary` and `byteData`, or bytes passed to the stream.
+- `clone` returns an independent copy.
+
 ## 1.0.17
 
 - Improve performance.

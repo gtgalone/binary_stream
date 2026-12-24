@@ -7,6 +7,8 @@ Binary Stream to transfer binary between a server and a client.
 
 * Support multiple data types
 
+64 bit integer methods (`Int64`, `Uint64`, `VarInt64ZE` and `VarUint64`) are not supported on the web.
+
 ## Getting started
 
 ```yaml

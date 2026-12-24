@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 import 'package:uuid/uuid.dart';
 import 'package:vector_math/vector_math.dart';
@@ -10,27 +11,58 @@ class BinaryStream {
   int _readIndex = 0;
   int _writeIndex = 0;
 
+  /// End of the bytes written before the write index was moved back.
+  int _rewoundEnd = 0;
+
+  /// Whether [_buffer] is also visible outside of this stream, because it was
+  /// passed in by the caller or handed out as a view. Such a buffer is replaced
+  /// instead of being overwritten.
+  bool _shared = false;
+
   /// Creates a new BinaryStream instance.
+  ///
+  /// A [Uint8List] is used without copying, and is never modified.
   BinaryStream({List<int>? bytes, int capacity = _initialCapacity}) {
     if (bytes != null) {
       _buffer = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
       _writeIndex = bytes.length;
+      _shared = bytes is Uint8List;
     } else {
       _buffer = Uint8List(capacity);
     }
     _byteData = ByteData.sublistView(_buffer);
   }
 
-  List<int> get binary => Uint8List.sublistView(_buffer, 0, _writeIndex);
+  /// Returns the encoded bytes without copying them.
+  ///
+  /// The returned bytes stay valid after the stream is cleared and reused.
+  List<int> get binary {
+    _shared = true;
+    return Uint8List.sublistView(_buffer, 0, _writeIndex);
+  }
 
   int get readIndex => _readIndex;
   int get writeIndex => _writeIndex;
 
-  /// Returns the encoded byte.
-  ByteData get byteData => ByteData.sublistView(_buffer, 0, _writeIndex);
+  /// Returns the encoded bytes as [ByteData] without copying them.
+  ByteData get byteData {
+    _shared = true;
+    return ByteData.sublistView(_buffer, 0, _writeIndex);
+  }
 
-  /// Returns the encoded buffer.
-  ByteBuffer get buffer => Uint8List.fromList(binary).buffer;
+  /// Returns a copy of the encoded bytes as a [ByteBuffer].
+  ByteBuffer get buffer => _buffer.sublist(0, _writeIndex).buffer;
+
+  int get _writtenEnd => max(_writeIndex, _rewoundEnd);
+
+  /// Moves to a new, unshared buffer, keeping the first [keep] bytes.
+  void _replaceBuffer(int capacity, int keep) {
+    final newBuffer = Uint8List(capacity);
+    newBuffer.setRange(0, keep, _buffer);
+    _buffer = newBuffer;
+    _byteData = ByteData.sublistView(newBuffer);
+    _shared = false;
+  }
 
   void _ensureCapacity(int length) {
     final requiredCapacity = _writeIndex + length;
@@ -43,10 +75,7 @@ class BinaryStream {
       newCapacity *= 2;
     }
 
-    final newBuffer = Uint8List(newCapacity);
-    newBuffer.setRange(0, _writeIndex, _buffer);
-    _buffer = newBuffer;
-    _byteData = ByteData.sublistView(_buffer);
+    _replaceBuffer(newCapacity, _writtenEnd);
   }
 
   /// Reads a slice of bytes by the given length.
@@ -76,7 +105,9 @@ class BinaryStream {
     return _byteData.getInt8(_readIndex++);
   }
 
+  /// Writes the low 8 bits of [v], which must be in the range -128..255.
   void writeInt8(int v) {
+    _checkWriteRange(v, -128, 255);
     _ensureCapacity(1);
     _byteData.setInt8(_writeIndex++, v);
   }
@@ -86,7 +117,9 @@ class BinaryStream {
     return _buffer[_readIndex++];
   }
 
+  /// Writes the low 8 bits of [v], which must be in the range -128..255.
   void writeUint8(int v) {
+    _checkWriteRange(v, -128, 255);
     _ensureCapacity(1);
     _buffer[_writeIndex++] = v & 0xff;
   }
@@ -107,7 +140,7 @@ class BinaryStream {
   }
 
   void writeInt16(int v) {
-    doWriteAssertions(v, -32768, 32767);
+    _checkWriteRange(v, -32768, 32767);
     _ensureCapacity(2);
     _byteData.setInt16(_writeIndex, v);
     _writeIndex += 2;
@@ -121,7 +154,7 @@ class BinaryStream {
   }
 
   void writeInt16LE(int v) {
-    doWriteAssertions(v, -32768, 32767);
+    _checkWriteRange(v, -32768, 32767);
     _ensureCapacity(2);
     _byteData.setInt16(_writeIndex, v, Endian.little);
     _writeIndex += 2;
@@ -135,7 +168,7 @@ class BinaryStream {
   }
 
   void writeUint16(int v) {
-    doWriteAssertions(v, 0, 65535);
+    _checkWriteRange(v, 0, 65535);
     _ensureCapacity(2);
     _byteData.setUint16(_writeIndex, v);
     _writeIndex += 2;
@@ -149,13 +182,27 @@ class BinaryStream {
   }
 
   void writeUint16LE(int v) {
-    doWriteAssertions(v, 0, 65535);
+    _checkWriteRange(v, 0, 65535);
     _ensureCapacity(2);
     _byteData.setUint16(_writeIndex, v, Endian.little);
     _writeIndex += 2;
   }
 
-  int readInt24() {
+  int readInt24() => readUint24().toSigned(24);
+
+  void writeInt24(int v) {
+    _checkWriteRange(v, -8388608, 8388607);
+    _putInt24(v);
+  }
+
+  int readInt24LE() => readUint24LE().toSigned(24);
+
+  void writeInt24LE(int v) {
+    _checkWriteRange(v, -8388608, 8388607);
+    _putInt24LE(v);
+  }
+
+  int readUint24() {
     doReadAssertions(3);
     final b1 = _buffer[_readIndex++];
     final b2 = _buffer[_readIndex++];
@@ -163,15 +210,12 @@ class BinaryStream {
     return (b1 << 16) | (b2 << 8) | b3;
   }
 
-  void writeInt24(int v) {
-    doWriteAssertions(v, -8388608, 8388607);
-    _ensureCapacity(3);
-    _buffer[_writeIndex++] = (v >> 16) & 0xff;
-    _buffer[_writeIndex++] = (v >> 8) & 0xff;
-    _buffer[_writeIndex++] = v & 0xff;
+  void writeUint24(int v) {
+    _checkWriteRange(v, 0, 16777215);
+    _putInt24(v);
   }
 
-  int readInt24LE() {
+  int readUint24LE() {
     doReadAssertions(3);
     final b1 = _buffer[_readIndex++];
     final b2 = _buffer[_readIndex++];
@@ -179,30 +223,23 @@ class BinaryStream {
     return (b3 << 16) | (b2 << 8) | b1;
   }
 
-  void writeInt24LE(int v) {
-    doWriteAssertions(v, -8388608, 8388607);
+  void writeUint24LE(int v) {
+    _checkWriteRange(v, 0, 16777215);
+    _putInt24LE(v);
+  }
+
+  void _putInt24(int v) {
+    _ensureCapacity(3);
+    _buffer[_writeIndex++] = (v >> 16) & 0xff;
+    _buffer[_writeIndex++] = (v >> 8) & 0xff;
+    _buffer[_writeIndex++] = v & 0xff;
+  }
+
+  void _putInt24LE(int v) {
     _ensureCapacity(3);
     _buffer[_writeIndex++] = v & 0xff;
     _buffer[_writeIndex++] = (v >> 8) & 0xff;
     _buffer[_writeIndex++] = (v >> 16) & 0xff;
-  }
-
-  int readUint24() {
-    return readInt24();
-  }
-
-  void writeUint24(int v) {
-    doWriteAssertions(v, 0, 16777215);
-    writeInt24(v);
-  }
-
-  int readUint24LE() {
-    return readInt24LE();
-  }
-
-  void writeUint24LE(int v) {
-    doWriteAssertions(v, 0, 16777215);
-    writeInt24LE(v);
   }
 
   int readInt32() {
@@ -239,7 +276,7 @@ class BinaryStream {
   }
 
   void writeUint32(int v) {
-    doWriteAssertions(v, 0, 4294967295);
+    _checkWriteRange(v, 0, 4294967295);
     _ensureCapacity(4);
     _byteData.setUint32(_writeIndex, v);
     _writeIndex += 4;
@@ -253,7 +290,7 @@ class BinaryStream {
   }
 
   void writeUint32LE(int v) {
-    doWriteAssertions(v, 0, 4294967295);
+    _checkWriteRange(v, 0, 4294967295);
     _ensureCapacity(4);
     _byteData.setUint32(_writeIndex, v, Endian.little);
     _writeIndex += 4;
@@ -369,24 +406,22 @@ class BinaryStream {
 
   int readVarInt32() {
     final raw = readVarUint32();
-    final temp = (((raw << 63) >> 63) ^ raw) >> 1;
-    return temp ^ (raw & (1 << 63));
+    return ((raw >>> 1) ^ -(raw & 1)).toSigned(32);
   }
 
   void writeVarInt32(int v) {
-    int v2 = (v << 32) >> 32;
-    writeVarUint32((v2 << 1) ^ (v2 >> 31));
+    final v2 = v.toSigned(32);
+    writeVarUint32(((v2 << 1) ^ (v2 >> 31)).toUnsigned(32));
   }
 
   int readVarUint32() {
     int value = 0;
     for (int i = 0; i <= 28; i += 7) {
-      if (feof()) throw Exception('No bytes left in buffer int');
       int b = readUint8();
       value |= (b & 0x7f) << i;
       if ((b & 0x80) == 0) return value;
     }
-    throw Exception('VarInt did not terminate after 5 bytes!');
+    throw FormatException('VarInt did not terminate after 5 bytes!');
   }
 
   void writeVarUint32(int v) {
@@ -400,7 +435,7 @@ class BinaryStream {
 
   int readVarInt64ZE() {
     final raw = readVarUint64();
-    return raw >> 1;
+    return (raw >>> 1) ^ -(raw & 1);
   }
 
   void writeVarInt64ZE(int v) {
@@ -410,12 +445,11 @@ class BinaryStream {
   int readVarUint64() {
     int value = 0;
     for (int i = 0; i <= 63; i += 7) {
-      if (feof()) throw Exception('No bytes left in buffer long');
       int b = readUint8();
       value |= (b & 0x7f) << i;
       if ((b & 0x80) == 0) return value;
     }
-    throw Exception('VarLong did not terminate after 10 bytes!');
+    throw FormatException('VarLong did not terminate after 10 bytes!');
   }
 
   void writeVarUint64(int v) {
@@ -572,7 +606,33 @@ class BinaryStream {
   }
 
   int addOffsetRead(int len) => (_readIndex += len) - len;
-  int addOffsetWrite(int len) => (_writeIndex += len) - len;
+
+  /// Moves the write index by [len] and returns the previous one.
+  ///
+  /// Moving forward fills bytes that were not written yet with zeros. Moving
+  /// back keeps the bytes after the new index, so that a reserved field can be
+  /// filled in later.
+  int addOffsetWrite(int len) {
+    final start = _writeIndex;
+    final end = start + len;
+    if (end < 0) {
+      throw RangeError.value(
+        len,
+        'len',
+        'Moves before the start of the buffer',
+      );
+    }
+    if (len < 0) {
+      _rewoundEnd = _writtenEnd;
+      if (_shared) _replaceBuffer(_buffer.length, _rewoundEnd);
+    } else {
+      _ensureCapacity(len);
+      final writtenEnd = _writtenEnd;
+      if (end > writtenEnd) _buffer.fillRange(writtenEnd, end, 0);
+    }
+    _writeIndex = end;
+    return start;
+  }
 
   bool feof() {
     return _writeIndex <= _readIndex;
@@ -587,11 +647,18 @@ class BinaryStream {
     _readIndex += len;
   }
 
+  /// Throws a [FormatException] unless [v] more bytes can be read.
   void doReadAssertions(int v) {
-    assert(
-      (_writeIndex - _readIndex) >= v,
-      'Cannot read without buffer data! Need $v but have ${_writeIndex - _readIndex}',
-    );
+    if (v < 0 || _writeIndex - _readIndex < v) _throwCannotRead(v);
+  }
+
+  Never _throwCannotRead(int v) => throw FormatException(
+    'Cannot read without buffer data! Need $v but have ${_writeIndex - _readIndex}',
+  );
+
+  /// Throws a [RangeError] if [v] would be truncated when written.
+  void _checkWriteRange(int v, int min, int max) {
+    if (v < min || v > max) throw RangeError.range(v, min, max);
   }
 
   void doWriteAssertions(num v, num min, num max) {
@@ -602,8 +669,13 @@ class BinaryStream {
   }
 
   void resetOffset() {
+    if (_shared) {
+      final capacity = max(_initialCapacity, _writtenEnd);
+      _replaceBuffer(min(_buffer.length, capacity), 0);
+    }
     _readIndex = 0;
     _writeIndex = 0;
+    _rewoundEnd = 0;
   }
 
   void clear() {
@@ -615,14 +687,17 @@ class BinaryStream {
       _buffer = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
       _writeIndex = bytes.length;
       _byteData = ByteData.sublistView(_buffer);
+      _readIndex = 0;
+      _rewoundEnd = 0;
+      _shared = bytes is Uint8List;
     } else {
       clear();
     }
-    _readIndex = 0;
   }
 
+  /// Returns an independent copy, positioned at the start.
   BinaryStream clone() {
-    return BinaryStream(bytes: Uint8List.sublistView(_buffer, 0, _writeIndex));
+    return BinaryStream(bytes: _buffer.sublist(0, _writeIndex));
   }
 }
 
